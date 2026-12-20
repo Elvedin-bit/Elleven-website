@@ -20,6 +20,41 @@ import { initSecties } from './secties.js';
 import { initDiensten } from './diensten.js';
 import { initMicro } from './micro.js';
 import { initLaadscherm } from './laadscherm.js';
+import { initDiepte } from './diepte.js';
+
+/**
+ * Mag de 3D-achtergrond hier draaien? Niet bij "minder beweging", niet bij
+ * databesparing, niet op een toestel met heel weinig geheugen, en uiteraard niet
+ * zonder WebGL. Met ?3d=uit in de adresbalk is hij altijd uit (handig om te
+ * vergelijken), met ?3d=aan wordt de prestatiecontrole overgeslagen (testen).
+ */
+function wilDrieD() {
+  try {
+    const zoek = window.location.search;
+    if (/[?&]3d=uit\b/.test(zoek)) return false;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+    const verbinding = navigator.connection;
+    if (verbinding && verbinding.saveData) return false;
+    if (typeof navigator.deviceMemory === 'number' && navigator.deviceMemory < 2) return false;
+    const proef = document.createElement('canvas');
+    const gl = proef.getContext('webgl2') || proef.getContext('webgl');
+    if (!gl) return false;
+    // De proefcontext meteen weer vrijgeven: browsers staan maar een beperkt
+    // aantal WebGL-contexten tegelijk toe.
+    const verlies = gl.getExtension('WEBGL_lose_context');
+    if (verlies) verlies.loseContext();
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+let gewoneAchtergrondGestart = false;
+function startGewoneAchtergrond() {
+  if (gewoneAchtergrondGestart) return;
+  gewoneAchtergrondGestart = true;
+  start('achtergrond (gewoon)', initBackground);
+}
 
 function start(naam, fn) {
   try {
@@ -52,11 +87,29 @@ if (!start('animaties', initReveal)) {
 start('sectie-animaties', initSecties);
 start('diensten', initDiensten);
 start('micro-interacties', initMicro);
+// Ná de sectie-animaties: die meten de posities van de kaarten, en dat moet
+// gebeuren terwijl de panelen nog plat liggen.
+start('diepte', initDiepte);
 
 start('hero', initHero);
 start('navigatie', initNav);
 start('formulier', initForm);
-start('achtergrond', initBackground);
+// De achtergrond: de 3D-vlucht (js/scene3d.js) waar het toestel dat aankan,
+// anders de gewone sterrenachtergrond. De 3D-module is groot en wordt daarom pas
+// hier, los van de rest, ingeladen — de pagina zelf wacht er niet op.
+// De gewone sterrenachtergrond draait altijd: zonder 3D als enige achtergrond,
+// met 3D als extra laag erboven (sterren, datanetwerk, vallende sterren).
+start('achtergrond', () => {
+  startGewoneAchtergrond();
+  if (!wilDrieD()) return;
+  const forceer = /[?&]3d=aan\b/.test(window.location.search);
+  import('./scene3d.js')
+    .then(({ startScene3D }) => startScene3D({ bijOpgeven: startGewoneAchtergrond, forceer }))
+    .catch((err) => {
+      console.error('[elleven] 3D-achtergrond kon niet starten — gewone achtergrond:', err);
+      startGewoneAchtergrond();
+    });
+});
 
 // Allerlaatste vangnet. Draaien de scroll-animaties, dan is inhoud die nog
 // onzichtbaar is gewoon inhoud waar de bezoeker nog niet naartoe gescrold heeft —
